@@ -17,7 +17,8 @@ publishes the certificate chain and private key as PEM files.
   "private_key_path": "/var/lib/envoy-acme/private-key.pem",
   "acme_directory_url": "https://acme-v02.api.letsencrypt.org/directory",
   "renew_before_days": 30,
-  "check_interval_seconds": 43200
+  "check_interval_seconds": 43200,
+  "key_algorithm": "ecdsa_p384"
 }
 ```
 

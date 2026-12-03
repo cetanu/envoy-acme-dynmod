@@ -305,6 +305,7 @@ dependencies = [
  "dashmap",
  "envoy-proxy-dynamic-modules-rust-sdk",
  "instant-acme",
+ "rcgen",
  "serde",
  "serde_json",
  "serde_valid",

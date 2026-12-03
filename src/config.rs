@@ -8,6 +8,21 @@ use serde_valid::{Validate, validation::Error as ValidationError};
 
 const LETS_ENCRYPT_PRODUCTION: &str = "https://acme-v02.api.letsencrypt.org/directory";
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+pub enum KeyAlgorithm {
+    #[serde(rename = "ecdsa_p256")]
+    EcdsaP256,
+    #[default]
+    #[serde(rename = "ecdsa_p384")]
+    EcdsaP384,
+    #[serde(rename = "rsa_2048")]
+    Rsa2048,
+    #[serde(rename = "rsa_3072")]
+    Rsa3072,
+    #[serde(rename = "rsa_4096")]
+    Rsa4096,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Validate)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -37,6 +52,8 @@ pub struct Config {
         message = "check_interval_seconds must be greater than zero"
     )]
     pub check_interval_seconds: u64,
+    #[serde(default)]
+    pub key_algorithm: KeyAlgorithm,
 }
 
 impl Config {
@@ -152,7 +169,7 @@ const fn default_check_interval_seconds() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::Config;
+    use super::{Config, KeyAlgorithm};
 
     #[test]
     fn parses_minimal_config_and_applies_defaults() {
@@ -168,6 +185,7 @@ mod tests {
         assert_eq!(config.domains, ["example.com", "www.example.com"]);
         assert_eq!(config.renew_before_days, 30);
         assert_eq!(config.check_interval_seconds, 43_200);
+        assert_eq!(config.key_algorithm, KeyAlgorithm::EcdsaP384);
         assert_eq!(
             config.certificate_path(),
             std::path::Path::new("/var/lib/envoy-acme/certificate.pem")
@@ -204,5 +222,30 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("unknown field"));
+    }
+
+    #[test]
+    fn parses_explicit_key_algorithm_and_rejects_unknown() {
+        let config = Config::parse(
+            br#"{
+                "domains": ["example.com"],
+                "contact_email": "ops@example.com",
+                "storage_path": "/tmp/acme",
+                "key_algorithm": "rsa_4096"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(config.key_algorithm, KeyAlgorithm::Rsa4096);
+
+        let error = Config::parse(
+            br#"{
+                "domains": ["example.com"],
+                "contact_email": "ops@example.com",
+                "storage_path": "/tmp/acme",
+                "key_algorithm": "ed25519"
+            }"#,
+        )
+        .unwrap_err();
+        assert!(error.contains("unknown variant"));
     }
 }

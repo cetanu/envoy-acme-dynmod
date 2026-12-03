@@ -10,11 +10,15 @@ use instant_acme::{
     Account, AuthorizationStatus, ChallengeType, Identifier, NewAccount, NewOrder, OrderStatus,
     RetryPolicy,
 };
+use rcgen::{
+    CertificateParams, DistinguishedName, KeyPair, PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384,
+    PKCS_RSA_SHA256, RsaKeySize,
+};
 use tokio::time::sleep;
 use x509_parser::pem::parse_x509_pem;
 
 use crate::{
-    config::Config,
+    config::{Config, KeyAlgorithm},
     state::{Certificate, ChallengeResponse, SharedState},
     storage::DiskStorage,
 };
@@ -178,7 +182,8 @@ async fn issue_certificate(
             ))
             .into());
         }
-        let private_key_pem = order.finalize().await?;
+        let (csr_der, private_key_pem) = generate_csr(&config.domains, config.key_algorithm)?;
+        order.finalize_csr(&csr_der).await?;
         let chain_pem = order.poll_certificate(&RetryPolicy::default()).await?;
         Ok(Certificate::new(chain_pem, private_key_pem))
     }
@@ -203,4 +208,100 @@ fn needs_renewal(chain_pem: &str, renewal_window: Duration) -> Result<bool, BoxE
         .timestamp()
         .saturating_sub(i64::try_from(renewal_window.as_secs()).unwrap_or(i64::MAX));
     Ok(i64::try_from(now).unwrap_or(i64::MAX) >= renew_at)
+}
+
+fn generate_csr(
+    domains: &[String],
+    key_algorithm: KeyAlgorithm,
+) -> Result<(Vec<u8>, String), BoxError> {
+    let mut params = CertificateParams::new(domains.to_vec())?;
+    params.distinguished_name = DistinguishedName::new();
+    let private_key = match key_algorithm {
+        KeyAlgorithm::EcdsaP256 => KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?,
+        KeyAlgorithm::EcdsaP384 => KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)?,
+        KeyAlgorithm::Rsa2048 => KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048)?,
+        KeyAlgorithm::Rsa3072 => KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_3072)?,
+        KeyAlgorithm::Rsa4096 => KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_4096)?,
+    };
+    let csr = params.serialize_request(&private_key)?;
+    Ok((csr.der().to_vec(), private_key.serialize_pem()))
+}
+
+#[cfg(test)]
+mod tests {
+    use x509_parser::{
+        certification_request::X509CertificationRequest,
+        oid_registry::{
+            OID_PKCS1_RSAENCRYPTION, OID_PKCS1_SHA256WITHRSA, OID_SIG_ECDSA_WITH_SHA256,
+            OID_SIG_ECDSA_WITH_SHA384,
+        },
+        prelude::FromDer,
+    };
+
+    use super::{KeyAlgorithm, generate_csr};
+
+    #[test]
+    fn generates_ecdsa_p384_csr() {
+        let domains = vec!["example.com".to_owned(), "www.example.com".to_owned()];
+        let (csr_der, key_pem) =
+            generate_csr(&domains, KeyAlgorithm::EcdsaP384).expect("CSR generation should succeed");
+
+        assert!(key_pem.contains("BEGIN PRIVATE KEY"));
+
+        let (_, csr) = X509CertificationRequest::from_der(&csr_der).expect("CSR DER should parse");
+        assert_eq!(csr.signature_algorithm.algorithm, OID_SIG_ECDSA_WITH_SHA384);
+
+        let spki = &csr.certification_request_info.subject_pki;
+        let curve_oid = spki
+            .algorithm
+            .parameters
+            .as_ref()
+            .expect("EC key should have curve parameters")
+            .as_oid()
+            .expect("curve parameter should be an OID");
+        // secp384r1 (NIST P-384)
+        assert_eq!(curve_oid.to_id_string(), "1.3.132.0.34");
+    }
+
+    #[test]
+    fn generates_ecdsa_p256_csr() {
+        let domains = vec!["example.com".to_owned()];
+        let (csr_der, key_pem) =
+            generate_csr(&domains, KeyAlgorithm::EcdsaP256).expect("CSR generation should succeed");
+
+        assert!(key_pem.contains("BEGIN PRIVATE KEY"));
+
+        let (_, csr) = X509CertificationRequest::from_der(&csr_der).expect("CSR DER should parse");
+        assert_eq!(csr.signature_algorithm.algorithm, OID_SIG_ECDSA_WITH_SHA256);
+
+        let spki = &csr.certification_request_info.subject_pki;
+        let curve_oid = spki
+            .algorithm
+            .parameters
+            .as_ref()
+            .expect("EC key should have curve parameters")
+            .as_oid()
+            .expect("curve parameter should be an OID");
+        // prime256v1 (NIST P-256)
+        assert_eq!(curve_oid.to_id_string(), "1.2.840.10045.3.1.7");
+    }
+
+    #[test]
+    fn generates_rsa_csr() {
+        let domains = vec!["example.com".to_owned()];
+        let (csr_der, key_pem) =
+            generate_csr(&domains, KeyAlgorithm::Rsa2048).expect("CSR generation should succeed");
+
+        assert!(key_pem.contains("BEGIN PRIVATE KEY"));
+
+        let (_, csr) = X509CertificationRequest::from_der(&csr_der).expect("CSR DER should parse");
+        assert_eq!(csr.signature_algorithm.algorithm, OID_PKCS1_SHA256WITHRSA);
+        assert_eq!(
+            csr.certification_request_info
+                .subject_pki
+                .algorithm
+                .algorithm,
+            OID_PKCS1_RSAENCRYPTION
+        );
+    }
 }
