@@ -37,15 +37,25 @@ jobs:
         run: cargo test --locked
 
   build:
-    name: Build Envoy ${{ matrix.envoy_version }} module on ${{ matrix.os }}
+    name: Build Envoy ${{ matrix.envoy_version }} module on ${{ matrix.target.os }} (${{ matrix.target.arch }})
     needs: [test]
     if: github.event_name != 'pull_request'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.target.runner }}
     strategy:
       matrix:
-        os:
-          - ubuntu-22.04
-          - ubuntu-24.04
+        target:
+          - os: ubuntu-22.04
+            runner: ubuntu-22.04
+            arch: x86_64
+          - os: ubuntu-22.04
+            runner: ubuntu-22.04-arm
+            arch: aarch64
+          - os: ubuntu-24.04
+            runner: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04
+            runner: ubuntu-24.04-arm
+            arch: aarch64
         envoy_version:
           - "1.40.0"
           - "1.39.0"
@@ -76,10 +86,11 @@ jobs:
       - name: Preserve tested module
         env:
           ENVOY_VERSION: ${{ matrix.envoy_version }}
-          RUNNER_OS_VERSION: ${{ matrix.os }}
+          RUNNER_OS_VERSION: ${{ matrix.target.os }}
           GLIBC_VERSION: ${{ steps.glibc.outputs.version }}
+          ARCH: ${{ matrix.target.arch }}
         run: |
-          module_path="target/release/libenvoy_acme_dynmod-envoy-${ENVOY_VERSION}-${RUNNER_OS_VERSION}-glibc-${GLIBC_VERSION}.so"
+          module_path="target/release/libenvoy_acme_dynmod-envoy-${ENVOY_VERSION}-${RUNNER_OS_VERSION}-glibc-${GLIBC_VERSION}-${ARCH}.so"
           mv target/release/libenvoy_acme_dynmod.so "$module_path"
           mkdir -p release
           mv "$module_path" release/
@@ -87,7 +98,7 @@ jobs:
       - name: Upload tested module
         uses: actions/upload-artifact@v4
         with:
-          name: envoy-acme-dynmod-envoy-${{ matrix.envoy_version }}-${{ matrix.os }}
+          name: envoy-acme-dynmod-envoy-${{ matrix.envoy_version }}-${{ matrix.target.os }}-${{ matrix.target.arch }}
           path: release/*.so
           if-no-files-found: error
           retention-days: 1
